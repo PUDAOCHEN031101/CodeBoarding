@@ -261,7 +261,7 @@ class StaticReferenceResolver:
         static_edge = self.find_static_edge(edge)
         if static_edge is None:
             return
-        edge.call_sites = [RelationCallSite.model_validate(site) for site in static_edge.call_sites]
+        edge.call_sites = [RelationCallSite.from_graph(site) for site in static_edge.call_sites]
 
     def find_static_edge(self, relation_edge: RelationEdge):
         source_qname = relation_edge.source.qualified_name

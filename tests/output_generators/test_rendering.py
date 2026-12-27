@@ -77,6 +77,19 @@ def test_project_aggregates_duplicates():
     assert out[0].edge_count == 5
 
 
+def test_project_keeps_first_key_edge_and_combines_later_evidence():
+    first = _rel("1.1", "2.1", label="calls")
+    first.key_edges = [first.all_edges.pop().model_copy(update={"description": "first key"})]
+    later = _rel("1.2", "2.2", label="dispatches", edge_count=0)
+    later.all_edges = [first.key_edges[0].model_copy(update={"description": "later duplicate"})]
+    later.evidence = "event"
+    later.is_static = True
+    (combined,) = project_relations_to_level([first, later], {"1", "2"}, {})
+    assert (combined.relation, combined.evidence, combined.is_static) == ("calls", "event", True)
+    assert combined.key_edges == combined.all_edges == first.key_edges
+    assert first.evidence == "" and not first.all_edges
+
+
 def test_project_uses_id_to_name_map():
     rels = [_rel("1.1.1", "2.1.2")]
     out = project_relations_to_level(rels, {"1", "2"}, {"1": "API", "2": "Core"})

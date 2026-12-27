@@ -264,6 +264,19 @@ class TestStaticReferenceResolver(unittest.TestCase):
         self.assertEqual(edge.target.reference_file, "module/file.py")
         self.assertEqual([site.model_dump() for site in edge.call_sites], [{"line": 7, "column": 8}])
 
+    def test_line_only_call_sites_keep_the_original_graph_unchanged(self):
+        source = self._node("service.read", "service.py", 1, 2)
+        target = self._node("module.save", "module.py", 4, 5)
+        static_edge = Edge(source, target, [{"line": 2}, {"line": 4, "column": 12}])
+        self.static_analysis.get_cfg.return_value.edges = [static_edge]
+        edge = RelationEdge(
+            source=SourceCodeReference(qualified_name="service.read"),
+            target=SourceCodeReference(qualified_name="module.save"),
+        )
+        self.resolver.attach_static_call_sites(edge)
+        self.assertEqual([(site.line, site.column) for site in edge.call_sites], [(2, 1), (4, 12)])
+        self.assertEqual(static_edge.call_sites, [{"line": 2}, {"line": 4, "column": 12}])
+
     def test_fix_source_code_reference_lines_keeps_edge_with_resolved_source(self):
         source_node = self._node("service.OCR.extract_text", "service.py", 1, 2)
         self.static_analysis.get_reference.side_effect = self._resolves(source_node)

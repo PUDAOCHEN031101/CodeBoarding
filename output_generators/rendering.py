@@ -2,14 +2,14 @@
 
 import json
 import logging
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Any
 
 from agents.agent_responses import AnalysisInsights, Relation
 from infra.constants import DEFAULT_ROOT_DOCUMENT_NAME
-from agents.relation_edges import append_or_merge_relation
+from agents.relation_edges import merge_relations_by_pair
 from diagram_analysis.analysis_json import build_id_to_name_map, parse_unified_analysis
 from output_generators.html import generate_html_file
 from output_generators.markdown import generate_markdown_file
@@ -36,15 +36,14 @@ def project_relations_to_level(
     id_to_name: dict[str, str],
 ) -> list[Relation]:
     """Roll up global leaf relations onto the components visible at a level."""
-    aggregated: list[Relation] = []
-    for rel in global_relations:
-        src = _ancestor_in_level(rel.src_id, level_component_ids)
-        dst = _ancestor_in_level(rel.dst_id, level_component_ids)
-        if src is None or dst is None or src == dst:
-            continue
-        append_or_merge_relation(
-            aggregated,
-            Relation(
+
+    def projected() -> Iterator[Relation]:
+        for rel in global_relations:
+            src = _ancestor_in_level(rel.src_id, level_component_ids)
+            dst = _ancestor_in_level(rel.dst_id, level_component_ids)
+            if src is None or dst is None or src == dst:
+                continue
+            yield Relation(
                 relation=rel.relation,
                 src_name=id_to_name.get(src, src),
                 dst_name=id_to_name.get(dst, dst),
@@ -54,10 +53,9 @@ def project_relations_to_level(
                 dst_id=dst,
                 is_static=rel.is_static,
                 all_edges=rel.all_edges,
-            ),
-            key=(src, dst),
-        )
-    return aggregated
+            )
+
+    return merge_relations_by_pair(projected())
 
 
 # Writer-name lookup (resolved at call time so @patch on this module's names works).

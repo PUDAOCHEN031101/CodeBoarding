@@ -3,7 +3,7 @@ from __future__ import annotations
 import abc
 import logging
 from abc import abstractmethod
-from collections.abc import Hashable
+from collections.abc import Hashable, Mapping
 from enum import StrEnum
 
 from pydantic import BaseModel, Field
@@ -76,6 +76,11 @@ class RelationCallSite(BaseModel):
     line: int = Field(description="One-based line number of the call site in the source file.")
     column: int = Field(description="One-based column number of the call site in the source file.")
 
+    @classmethod
+    def from_graph(cls, location: Mapping[str, object]) -> RelationCallSite:
+        """Anchor line-only graph locations at the first one-based column."""
+        return cls.model_validate({"column": 1, **location})
+
 
 class RelationEdge(LLMBaseModel):
     """A source-to-target code reference that supports a component relation."""
@@ -104,7 +109,7 @@ class RelationEdge(LLMBaseModel):
                 reference_start_line=edge.dst_node.line_start,
                 reference_end_line=edge.dst_node.line_end,
             ),
-            call_sites=[RelationCallSite.model_validate(call_site) for call_site in edge.call_sites],
+            call_sites=[RelationCallSite.from_graph(call_site) for call_site in edge.call_sites],
         )
 
     def llm_str(self) -> str:

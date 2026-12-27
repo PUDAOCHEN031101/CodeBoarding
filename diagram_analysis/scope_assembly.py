@@ -8,11 +8,11 @@ from agents.agent_responses import AnalysisInsights, Component, Relation, Relati
 from agents.component_ownership import ComponentOwnershipIndex
 from agents.content_hash import SourceCache
 from agents.relation_edges import (
-    append_or_merge_relation,
     drop_internal_self_relations,
     drop_reverse_duplicates,
     edge_crosses_components,
     ground_relation_edges,
+    merge_relations_by_pair,
     prune_ungrounded_edges,
 )
 from agents.scope_analysis_agent import ScopeAnalysisResult
@@ -204,7 +204,6 @@ class ScopeAssembler:
                 or not relation_semantics.relation.strip()
             ):
                 continue
-            seen_pairs.add(pair)
             key_edges = self._resolve_semantic_edges(
                 relation_semantics.key_edges,
                 components[pair[0]],
@@ -220,6 +219,7 @@ class ScopeAssembler:
                     pair[1],
                 )
                 continue
+            seen_pairs.add(pair)
             semantic_relations.append(
                 Relation(
                     relation=relation_semantics.relation.strip(),
@@ -259,7 +259,7 @@ class ScopeAssembler:
     @staticmethod
     def merge_scope_relations(analysis: AnalysisInsights, scope: ClusterScopeResult) -> None:
         """Merge existing relation metadata with precomputed scope connections."""
-        merged: list[Relation] = []
+        candidates: list[Relation] = []
         matched_pairs: set[tuple[str, str]] = set()
         ownership = ComponentOwnershipIndex.from_analysis(analysis)
 
@@ -268,6 +268,9 @@ class ScopeAssembler:
             target = analysis.component_by_id(llm_relation.dst_id) or analysis.component_by_name(llm_relation.dst_name)
             src_id = source.component_id if source is not None else ""
             dst_id = target.component_id if target is not None else ""
+            if not src_id or not dst_id:
+                logger.info("Dropping unresolved relation: %s -> %s", llm_relation.src_name, llm_relation.dst_name)
+                continue
             connection = scope.connection_between(src_id, dst_id)
             static_edges = ScopeAssembler._connection_edges(scope, connection)
             key_edges = [
@@ -295,8 +298,7 @@ class ScopeAssembler:
             grounded_key_edges, all_edges = ground_relation_edges(key_edges, static_edges)
             if static_edges:
                 matched_pairs.add((src_id, dst_id))
-            append_or_merge_relation(
-                merged,
+            candidates.append(
                 Relation(
                     relation=llm_relation.relation,
                     src_name=llm_relation.src_name,
@@ -319,8 +321,7 @@ class ScopeAssembler:
                 continue
             source = analysis.component_by_id(connection.source_group_id)
             target = analysis.component_by_id(connection.target_group_id)
-            append_or_merge_relation(
-                merged,
+            candidates.append(
                 Relation.from_edges(
                     DEFAULT_STATIC_RELATION_LABEL,
                     source.name if source is not None else connection.source_group_id,
@@ -332,6 +333,7 @@ class ScopeAssembler:
                 ),
             )
 
+        merged = merge_relations_by_pair(candidates)
         analysis.components_relations = drop_reverse_duplicates(drop_internal_self_relations(merged))
         logger.info(
             "Merged relations: %d total (%d static-backed, %d semantic-only)",

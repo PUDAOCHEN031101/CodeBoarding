@@ -156,6 +156,52 @@ class TestScopeAssembler(unittest.TestCase):
         self.assertEqual(relation.all_edges[0].source.reference_file, "src/1.py")
         self.assertEqual(relation.all_edges[0].target.reference_file, "src/2.py")
 
+    def test_missing_ids_use_existing_names_and_unresolved_endpoints_are_dropped(self) -> None:
+        scope = _scope()
+        analysis = AnalysisInsights(
+            description="relations",
+            components=[_component("1", "A"), _component("2", "B")],
+            components_relations=[
+                Relation(relation="uses", src_name="A", dst_name="Removed", evidence="old"),
+                Relation(relation="uses", src_name="Unknown", dst_name="B", evidence="old"),
+                Relation(relation="calls", src_name="A", dst_name="B", src_id="old", dst_id="gone", evidence="new"),
+            ],
+        )
+        ScopeAssembler.merge_scope_relations(analysis, scope)
+        self.assertEqual([(r.src_id, r.dst_id, r.evidence) for r in analysis.components_relations], [("1", "2", "new")])
+
+    def test_line_only_graph_sites_anchor_to_the_start_of_the_line(self) -> None:
+        scope = _scope(("1", "2"))
+        connection = scope.connections[0].edges[0]
+        connection.call_sites = [{"line": 3}, {"line": 7, "column": 6}]
+        analysis = ScopeAssembler(Path("/repo")).build(scope)
+        (relation,) = analysis.components_relations
+        self.assertEqual([(s.line, s.column) for s in relation.all_edges[0].call_sites], [(3, 1), (7, 6)])
+        self.assertEqual(connection.call_sites, [{"line": 3}, {"line": 7, "column": 6}])
+
+    def test_unsupported_candidate_does_not_reserve_the_pair(self) -> None:
+        scope = _scope()
+        assembler = ScopeAssembler(Path("/repo"))
+        valid = ScopeRelationSemantics(
+            source_group_id="1",
+            target_group_id="2",
+            relation="submits",
+            evidence="queue event",
+            key_edges=[
+                RelationEdge(
+                    source=SourceCodeReference(qualified_name="a.run"),
+                    target=SourceCodeReference(qualified_name="b.load"),
+                )
+            ],
+        )
+        unsupported = valid.model_copy(update={"relation": "unsupported", "evidence": "", "key_edges": []})
+        later = valid.model_copy(update={"relation": "later"})
+        for proposals in ([unsupported, valid, later], [valid, unsupported, later]):
+            analysis = assembler.build(scope)
+            result = ScopeAnalysisResult(relations=proposals)
+            assembler.apply_semantics(analysis, scope, result, {"1"}, set(), _resolver(scope))
+            self.assertEqual([row.relation for row in analysis.components_relations], ["submits"])
+
     def test_drops_ungrounded_semantic_relation_and_adds_static_connections(self) -> None:
         scope = _scope(("2", "3"))
         analysis = AnalysisInsights(

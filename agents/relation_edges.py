@@ -1,9 +1,9 @@
 """Merge component relations and index their source endpoints."""
 
-from collections.abc import Callable, Collection
+from collections.abc import Callable, Collection, Iterable
 from pathlib import Path
 
-from agents.agent_responses import AnalysisInsights, Relation, RelationEdge, SourceCodeReference
+from agents.agent_responses import AnalysisInsights, Relation, RelationEdge, RelationEdgeIdentity, SourceCodeReference
 from infra.clustering_ids import is_self_or_descendant
 from infra.repo_utils.path_utils import normalize_repo_path
 
@@ -15,21 +15,38 @@ def append_or_merge_relation(
     key: tuple[str, str] | None = None,
     include_relation: bool = False,
 ) -> None:
-    relation_to_add = relation.with_merged_edges()
-    relation_id = key if key is not None else relation_to_add.pair_key(include_relation)
+    """Add one relation to a caller-owned list. Use merge_relations_by_pair for batches."""
+    addition = relation.with_merged_edges()
+    pair = key if key is not None else addition.pair_key(include_relation)
     for existing in relations:
-        if existing.pair_key(include_relation) != relation_id:
+        if existing.pair_key(include_relation) == pair:
+            existing.merge_edges_from(addition)
+            return
+    relations.append(addition)
+
+
+def merge_relations_by_pair(relations: Iterable[Relation], include_relation: bool = False) -> list[Relation]:
+    """Validate each row and keep the first label and edge evidence in encounter order."""
+    merged: dict[tuple[str, ...], Relation] = {}
+    indexes: dict[tuple[str, ...], tuple[set[RelationEdgeIdentity], set[RelationEdgeIdentity]]] = {}
+    for row in relations:
+        incoming = row.with_merged_edges()
+        pair = incoming.pair_key(include_relation)
+        first = merged.get(pair)
+        if first is None:
+            merged[pair] = incoming
             continue
-        existing.merge_edges_from(relation_to_add)
-        return
-    relations.append(relation_to_add)
-
-
-def merge_relations_by_pair(relations: list[Relation], include_relation: bool = False) -> list[Relation]:
-    merged: list[Relation] = []
-    for relation in relations:
-        append_or_merge_relation(merged, relation, include_relation=include_relation)
-    return merged
+        first.is_static = first.is_static or incoming.is_static
+        first.evidence = first.evidence or incoming.evidence
+        if not incoming.all_edges:
+            continue
+        # Only repeated pairs carrying edges need indexes. Each row already includes its key edges.
+        if pair not in indexes:
+            indexes[pair] = ({e.identity() for e in first.key_edges}, {e.identity() for e in first.all_edges})
+        key_ids, all_ids = indexes[pair]
+        _extend_unique(first.key_edges, incoming.key_edges, key_ids)
+        _extend_unique(first.all_edges, incoming.all_edges, all_ids)
+    return list(merged.values())
 
 
 def index_relation_endpoints(analysis: AnalysisInsights, repo_dir: Path) -> None:
@@ -76,6 +93,14 @@ def pair_untouched_by_change(
     return not any(
         edge_touches_change(edge.source.qualified_name, edge.target.qualified_name, changed_members) for edge in edges
     )
+
+
+def _extend_unique(target: list[RelationEdge], additions: list[RelationEdge], seen: set[RelationEdgeIdentity]) -> None:
+    for edge in additions:
+        identity = edge.identity()
+        if identity not in seen:
+            seen.add(identity)
+            target.append(edge)
 
 
 def _is_internal_self_relation(relation: Relation) -> bool:
